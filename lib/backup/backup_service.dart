@@ -24,27 +24,39 @@ class BackupService {
     final map = await exportJsonMap();
     final text = const JsonEncoder.withIndent('  ').convert(map);
     final path = '${Directory.systemTemp.path}/two_d_ledger_plus_backup.json';
-    final file = File(path);
-    await file.writeAsString(text);
 
-    await Share.shareXFiles(
-      [XFile(path)],
-      text: '2D Ledger Plus backup',
+    await File(path).writeAsString(text);
+
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(path)],
+        text: '2D Ledger Plus backup',
+      ),
     );
   }
 
   Future<void> restoreFromPickedFile() async {
-    final result = await FilePicker.platform.pickFiles(
+    final dynamic result = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['json'],
+      allowedExtensions: const ['json'],
     );
 
-    if (result == null || result.files.single.path == null) {
-      return;
-    }
+    if (result == null) return;
 
-    final text = await File(result.files.single.path!).readAsString();
-    final map = jsonDecode(text) as Map<String, dynamic>;
+    final List<dynamic> files =
+        result is List ? result : (result.files as List<dynamic>);
+
+    if (files.isEmpty) return;
+
+    final String? selectedPath = files.first.path as String?;
+    if (selectedPath == null) return;
+
+    final text = await File(selectedPath).readAsString();
+    final decoded = jsonDecode(text);
+
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid backup file');
+    }
 
     final db = await AppDb.instance.database;
 
@@ -54,21 +66,15 @@ class BackupService {
       await txn.delete('payments');
       await txn.delete('customers');
 
-      for (final row in (map['customers'] as List? ?? [])) {
-        await txn.insert('customers', Map<String, Object?>.from(row as Map));
-      }
-
-      for (final row in (map['vouchers'] as List? ?? [])) {
-        await txn.insert('vouchers', Map<String, Object?>.from(row as Map));
-      }
-
-      for (final row in (map['voucher_items'] as List? ?? [])) {
-        await txn.insert(
-            'voucher_items', Map<String, Object?>.from(row as Map));
-      }
-
-      for (final row in (map['payments'] as List? ?? [])) {
-        await txn.insert('payments', Map<String, Object?>.from(row as Map));
+      for (final table in const [
+        'customers',
+        'vouchers',
+        'voucher_items',
+        'payments',
+      ]) {
+        for (final row in decoded[table] as List? ?? const []) {
+          await txn.insert(table, Map<String, Object?>.from(row as Map));
+        }
       }
     });
   }
